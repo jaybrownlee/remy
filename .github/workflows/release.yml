@@ -1,0 +1,37 @@
+name: Release
+
+# Runs when a maintainer pushes a v* tag. Attaches the wheel, sdist and the
+# fictional Northstar sample reports to a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.11"
+      - name: Check tag matches package version
+        run: |
+          version=$(uv version --short)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME != v$version"; exit 1; }
+      - name: Build wheel and sdist
+        run: uv build
+      - name: Build sample reports
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) \
+            uv run --frozen remy report examples/northstar/scan.json --output sample-report
+          (cd sample-report && zip -q ../northstar-sample-report.zip ./*)
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=$(awk -v v="## ${GITHUB_REF_NAME#v}" '$0 ~ "^## " {p = ($0 ~ v)} p' CHANGELOG.md)
+          gh release create "$GITHUB_REF_NAME" dist/* northstar-sample-report.zip \
+            --title "Remy $GITHUB_REF_NAME" --notes "${notes:-See CHANGELOG.md}" --verify-tag
