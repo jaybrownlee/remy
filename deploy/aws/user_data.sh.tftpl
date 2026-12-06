@@ -1,0 +1,76 @@
+#!/bin/bash
+# Bootstraps the Remy workspace on Amazon Linux 2023. Rendered by Terraform.
+set -euo pipefail
+
+IMAGE="${image}"
+DATA=/srv/remy
+
+dnf install -y docker
+systemctl enable --now docker
+
+# Wait for the data volume (attached after the instance starts).
+device=""
+for _ in $(seq 1 120); do
+  for candidate in /dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${volume_id} /dev/xvdf /dev/sdf; do
+    if [ -b "$candidate" ]; then device=$(readlink -f "$candidate"); break 2; fi
+  done
+  sleep 5
+done
+[ -n "$device" ] || { echo "Data volume ${volume_id} not attached" >&2; exit 1; }
+
+blkid "$device" >/dev/null || mkfs.xfs -L remy-data "$device"
+mkdir -p "$DATA"
+uuid=$(blkid -s UUID -o value "$device")
+grep -q "$uuid" /etc/fstab || echo "UUID=$uuid $DATA xfs defaults,nofail 0 2" >> /etc/fstab
+mount -a
+chown 10001:10001 "$DATA"
+chmod 700 "$DATA"
+
+cat > /etc/remy.env <<ENV
+REMY_DATA_DIR=/data
+REMY_DATABASE_URL=sqlite:////data/reports.db
+REMY_PUBLIC_URL=http://127.0.0.1:8000
+ENV
+echo "$IMAGE" > /etc/remy.image
+
+# Operator helper:
+#   remy-admin migrate | provision EMAIL ORG [--org-id UUID --role member]
+#              | cleanup-auth | latest-mail | report ARGS...
+cat > /usr/local/bin/remy-admin <<'SH'
+#!/bin/bash
+set -euo pipefail
+image=$(cat /etc/remy.image)
+run() { docker run --rm --env-file /etc/remy.env -v /srv/remy:/data "$@"; }
+case "$${1:-}" in
+  migrate)      run --entrypoint python "$image" -m remy.db.migrate ;;
+  provision)    shift; run --entrypoint python "$image" -m scripts.provision_user "$@" ;;
+  cleanup-auth) run --entrypoint python "$image" -m scripts.cleanup_auth ;;
+  latest-mail)  cat "$(ls -t /srv/remy/mail/*.txt | head -1)" ;;
+  report)       shift; docker run --rm -v "$PWD:/work" "$image" report "$@" ;;
+  *) echo "usage: remy-admin migrate|provision EMAIL ORG|cleanup-auth|latest-mail|report ARGS" >&2; exit 2 ;;
+esac
+SH
+chmod 755 /usr/local/bin/remy-admin
+
+cat > /etc/systemd/system/remy.service <<UNIT
+[Unit]
+Description=Remy workspace (loopback only)
+After=docker.service srv-remy.mount
+Requires=docker.service
+
+[Service]
+Restart=always
+ExecStartPre=-/usr/bin/docker rm -f remy
+ExecStartPre=/usr/bin/docker pull $IMAGE
+ExecStartPre=/usr/local/bin/remy-admin migrate
+ExecStart=/usr/bin/docker run --rm --name remy --network host --env-file /etc/remy.env \
+  -v $DATA:/data --entrypoint uvicorn $IMAGE remy.api.app:create_app --factory \
+  --host 127.0.0.1 --port 8000 --no-access-log
+ExecStop=/usr/bin/docker stop remy
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now remy.service
