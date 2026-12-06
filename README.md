@@ -1,128 +1,77 @@
 # Remy
 
-Remy turns saved Prowler AWS findings into a remediation report with stable item IDs, explanations, draft HIPAA references, and suggested Terraform. Users review and implement the recommendations themselves.
+[![CI](https://github.com/jaybrownlee/remy/actions/workflows/ci.yml/badge.svg)](https://github.com/jaybrownlee/remy/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](pyproject.toml)
 
-## Example reports
+**Remy turns a Prowler AWS scan into a remediation report your team can act on: every failed check explained, prioritized, mapped to HIPAA safeguards, and paired with reviewable Terraform.**
 
-Explore the same fictional Northstar Demo security review in three formats:
+![A Remy finding: S3 public access blocks, with the observation, recommended approach, impact, and suggested Terraform](docs/images/report-finding.png)
 
-- [HTML report](examples/northstar/report.html) ([open in browser](https://jaybrownlee.com/remy/examples/report.html))
-- [PDF report](examples/northstar/report.pdf)
-- [JSON report](examples/northstar/report.json)
+<sub>From the fictional [Northstar sample report](examples/northstar/report.html) ([live HTML](https://jaybrownlee.com/remy/examples/report.html) · [PDF](examples/northstar/report.pdf) · [JSON](examples/northstar/report.json)). All account IDs and resources are invented.</sub>
 
-All account IDs, resource names, and findings are invented. These examples contain
-three failed findings (S3 public access blocks, a single-region CloudTrail trail,
-and root-account MFA) and one passed observation. They are not a real scan or a
-compliance assessment. HTML, PDF, and JSON share the same report and finding IDs.
-
-The [synthetic source scan](examples/northstar/scan.json) is included. To regenerate
-the examples with the current report engine, run from this repository:
+## Quickstart
 
 ```sh
-uv run python -m scripts.generate_public_examples
+prowler aws --compliance hipaa_aws --output-formats json-ocsf -o out -F prowler   # or use any saved scan
+uvx --from git+https://github.com/jaybrownlee/remy@v1.0.0 remy report out/prowler.ocsf.json -o remy-report
+open remy-report/report.html                                                     # also report.pdf, report.json, terraform.zip
 ```
 
-The generator uses fixed report IDs and timestamps and reads no AWS or customer
-data. The files at [jaybrownlee.com/remy](https://jaybrownlee.com/remy) are copies
-of these exports.
+No AWS credentials, database, or server are needed. Remy reads the file and writes four artifacts. Prefer containers? `docker run --rm -v "$PWD:/work" ghcr.io/jaybrownlee/remy:1.0.0 report scan.json`.
 
-## Command-line reports
+## What you get
 
-The CLI is the simplest way to use Remy. It does not require a database, account, authentication, or running server. Requires Python 3.12 and uv.
+| Artifact | For |
+| --- | --- |
+| `report.html` | Self-contained report to read or share in a browser |
+| `report.pdf` | Portable copy for auditors and change review |
+| `report.json` | Full structured snapshot for tickets, dashboards, and diffs |
+| `terraform.zip` | Per-finding Terraform suggestions with a manifest and SHA-256 hashes |
 
-```sh
-uv sync --frozen
-uv run remy validate prowler-output.json
-uv run remy report prowler-output.json --output ./remy-report
+- **Every failure is shown.** Unsupported checks stay visible instead of disappearing, and PASS and MANUAL counts are reported separately.
+- **98 guidance handlers** cover all 95 checks in Prowler's pinned HIPAA framework. Each one gives assumptions, impact, review steps, and AWS references.
+- **Stable IDs.** Item IDs derive from organization, account, check, and resource, so the same finding keeps its ID across scans.
+- **Reproducible output.** With `SOURCE_DATE_EPOCH` set, identical input gives byte-identical HTML, PDF, JSON, and ZIP files.
+- **Terraform is validated in CI** (Terraform 1.14, AWS provider 6) for formatting and schema, never applied automatically.
+- **CI-friendly exit codes.** Code 10 means the report was written but some findings lack guidance.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  scan[/"Prowler AWS<br/>JSON-OCSF"/] --> ingest["Ingest<br/>strict parse, limits,<br/>stable item IDs"]
+  ingest --> guide["Guidance<br/>98 check handlers +<br/>pinned HIPAA framework"]
+  guide --> coord["Coordination<br/>shared-setting overlap,<br/>priority"]
+  coord --> report[("Report snapshot<br/>(immutable)")]
+  report --> html["HTML"] & pdf["PDF"] & json["JSON"] & tf["Terraform ZIP"]
+
+  subgraph entry["Ways to run it"]
+    cli["remy CLI<br/>uvx · pipx · Docker"]
+    gha["GitHub Action"]
+    web["Web workspace<br/>FastAPI · auth · audit log"]
+  end
+  cli & gha --> scan
+  web --> scan
+  web <--> db[("SQLite / PostgreSQL<br/>tenant-scoped history")]
 ```
 
-`remy report` writes four standalone artifacts by default:
+One report engine (`remy/ingest`, `remy/recommendations`, `remy/reports`) serves the CLI, the GitHub Action, and the optional web workspace. The engine is pure and deterministic. It makes no AWS calls, no network calls, and no model calls. Design decisions are recorded in [docs/decisions](docs/decisions/).
 
-- `report.html` — self-contained report for a browser.
-- `report.pdf` — portable review copy.
-- `report.json` — complete structured report snapshot.
-- `terraform.zip` — per-finding Terraform suggestions, manifest, hashes, and report JSON.
+## Run it your way
 
-Select one or more outputs by repeating `--format`, for example:
+| | |
+| --- | --- |
+| **CLI** | [docs/cli.md](docs/cli.md): install options, formats, overwrite rules, exit codes |
+| **CI / GitHub Action** | `uses: jaybrownlee/remy@v1.0.0` runs the report and uploads the artifacts. See [docs/ci.md](docs/ci.md) |
+| **Self-hosted workspace** | `docker compose up -d workspace`, or the [Terraform module](deploy/aws/) for a private single-tenant deployment in your AWS account. See [docs/self-hosting.md](docs/self-hosting.md) |
+| **Web workspace details** | Authentication, organizations, audit records, and email: [docs/web-workspace.md](docs/web-workspace.md) |
+| **Development** | Tests, Terraform harness, releasing, and roadmap: [docs/development.md](docs/development.md) |
 
-```sh
-uv run remy report scan.json --format html --format json --output ./review
-```
+## Scope and limits
 
-The output directory must not already exist unless `--force` is supplied. Forced generation replaces only Remy's named artifacts and preserves unrelated files. Remy generates all requested artifacts before writing them and never modifies the source scan.
+Remy reads Prowler AWS JSON-OCSF output. It does not run Prowler or change AWS. Input is capped at 10 MiB and 5,000 observations, and malformed or duplicate records reject the whole file. HIPAA references come from Prowler's framework mapping and are drafts for a reviewer. A scan result does not establish compliance or noncompliance. Terraform suggestions are a starting point to review against your own state. They are not a deployable module. Framework gaps are tracked in [docs/HIPAA_COVERAGE.md](docs/HIPAA_COVERAGE.md).
 
-Successful validation and complete report generation return exit code 0. CLI usage errors return 2, invalid scan input returns 3, output/configuration failures return 4, and a successfully generated report containing unsupported guidance returns 10. That last result allows CI to retain artifacts while detecting a recommendation-coverage gap.
+## License
 
-Report and item IDs are stable for the same input and organization namespace. Supply `--organization-id UUID` when IDs should match a particular organization. Set [`SOURCE_DATE_EPOCH`](https://reproducible-builds.org/docs/source-date-epoch/) to a non-negative Unix timestamp for byte-identical HTML, JSON, PDF, and ZIP artifacts from identical inputs:
-
-```sh
-SOURCE_DATE_EPOCH=1770000000 uv run remy report scan.json --output ./remy-report
-```
-
-Remy currently consumes Prowler AWS JSON-OCSF files; it does not invoke Prowler or AWS. Inputs are limited to 10 MiB, 5,000 source records, and 5,000 expanded observations. Every malformed or duplicate observation rejects the whole input rather than producing a partial report.
-
-## Optional web workspace
-
-The web interface adds saved report history, organization membership, authentication, and audit records. Set it up separately:
-
-```sh
-make migrate
-uv run python -m scripts.provision_user you@example.com "Your organization"
-make dev
-```
-
-Open http://127.0.0.1:8000 and request a sign-in link for the provisioned address. Delivery is local-only: open the newest `.remy/mail/*.txt` file and paste its link into the same browser within 15 minutes. Confirm sign-in, then select **Generate sample report** or import a Prowler AWS JSON-OCSF array (up to 10 MiB and 5,000 resource observations). The bundled public Prowler example contains placeholders; it is not a live or complete HIPAA scan.
-
-Authenticated SMTP delivery is also available with verified TLS, timeouts, and failed-link revocation. See [email setup and acceptance](docs/runbooks/email.md). It stays off until you explicitly select SMTP and provide credentials; no external provider has been activated.
-
-To add another person to an existing organization, run the provisioning command with `--org-id <UUID> --role member`, using the organization UUID printed by the first command. Provisioning requires trusted operator access to the database; there is no public signup or membership-management page. An email may belong to multiple organizations; use **Switch organization** in the header. Switching rotates the session and form token without extending the original expiry. Reload forms opened before switching.
-
-Use the same hostname when requesting and opening links: cookies distinguish `localhost` from `127.0.0.1`. Set `REMY_PUBLIC_URL` if using another loopback origin. HTTPS origins use Secure cookies; plain HTTP is allowed only for this local checkpoint. `make dev` disables access logging, and confirmation queries are removed from the ASGI scope before responses. Do not enable request-body logging or proxy logs containing sign-in URLs.
-
-For the previous unauthenticated sample workspace, run `REMY_DEMO_MODE=1 make dev`. Old demo reports remain in the demo organization; authenticated users do not inherit them. Demo mode must never be used for customer access.
-
-Reports persist in `.remy/reports.db`. Set `REMY_DATABASE_URL` consistently for migrations, provisioning, and the server to use another SQLAlchemy database URL. For direct Python/Uvicorn launches without that variable, `REMY_DATA_DIR` changes the default SQLite directory; Makefile commands default to `.remy/reports.db`.
-
-`make migrate` runs versioned Alembic upgrades. Stop the server and back up an existing database before upgrading. The first revision adopts compatible prototype tables without replacing reports, users, sessions, or audit records. Startup and provisioning refuse an unversioned or outdated database; they no longer create tables or replace audit triggers. Direct server launches use `uvicorn remy.api.app:create_app --factory --host 127.0.0.1 --no-access-log`. See the [database upgrade runbook](docs/runbooks/database.md) for backup, verification, and PostgreSQL testing.
-
-## Implemented checkpoint
-
-- Strict saved-scan parsing, stable organization/account/check/resource item IDs, provisional prioritization, and immutable report snapshots through the storage API.
-- Every FAIL is represented, including unsupported checks. PASS and MANUAL counts are shown separately.
-- Ninety-eight recommendation check mappings cover all 95 pinned HIPAA framework checks plus three additional checks. Guidance includes Terraform examples, change plans requiring customer context, and manual actions. Unknown checks remain visible.
-- Shared-setting warnings link related findings while preserving every item and Terraform suggestion. Older snapshots are not retroactively assessed.
-- First-class, database-free `remy validate` and `remy report` commands with standalone HTML, PDF, JSON, and Terraform ZIP output, stable identities, overwrite protection, meaningful exit codes, and reproducible-build support.
-- Optional server-rendered report history and detail pages with the same PDF, JSON, and ZIP exports.
-- Operator-provisioned organizations and owner/member memberships, browser-bound single-use magic links, hashed session credentials, CSRF checks, and database-backed login-request limits.
-- Tenant-scoped history, reports, imports, and exports. Membership is checked on every authenticated request. Login, logout, provisioning, and downloads produce audit records protected against UPDATE/DELETE by database triggers.
-- Loopback-only HTTP boundary, same-origin form protection, bounded uploads, and escaped report content.
-
-This is a local prototype, not a customer-facing service. Provider-specific email acceptance and production security boundaries remain unfinished. Database-backed tests pass on SQLite and PostgreSQL 16.15. Both membership roles currently have the same report permissions; membership administration remains operator-only. Raw uploaded files are not retained, but selected metadata and finding descriptions are persisted; heuristic redaction is not a comprehensive secret scanner.
-
-Run `make cleanup-auth` periodically to delete up to 1,000 expired links, sessions, and rate-limit buckets per table. Repeat until counts reach zero for a backlog. Active credentials, current rate limits, reports, memberships, and audit history are retained. No background schedule is installed automatically; local mailbox files are not deleted by this command.
-
-HIPAA mappings now come from the pinned Prowler framework where available, with source links; applicability still needs review. Generated Terraform examples are checked with Terraform 1.14.0 and AWS provider 6.0.0, but not against customer state. Known template targets are compared for possible shared-setting overlaps. Related items and unknown targets are flagged in new reports and downloads; changes are not merged automatically. The ZIP is a collection of suggestions, not a combined deployment module.
-
-## Verification
-
-```sh
-make lint
-make test
-make test-terraform  # Requires Terraform 1.14.0; downloads the pinned AWS provider
-make coverage       # Prints framework handler coverage
-```
-
-The Terraform harness runs formatting and provider-schema validation on known, missing, and malformed identifier cases, without AWS credentials, backends, plan, or apply.
-
-Tests cover CLI stdout/stderr and exit codes, deterministic artifacts, overwrite protection, standalone HTML escaping, normalization, malformed and duplicate records, stable identities, unsupported findings, tenant isolation, exports, HTTP upload/origin boundaries, token expiry/replay/concurrent consumption, session revocation, CSRF, audit immutability, secure cookies, and sign-in query redaction.
-
-## Next milestones
-
-1. Coverage handlers now exist for every pinned framework check. Remaining recommendation work includes customer-specific Terraform generation, broader dependency/conflict handling, and regulatory applicability review.
-2. Finish authentication operations: provider-specific email acceptance, membership administration, least-privilege database roles, and production security boundaries.
-3. Read-only AWS onboarding, pinned Prowler execution, queued scans, completeness tracking, and explicit PASS-based finding updates.
-4. Operational readiness, customer acceptance tests, and deployment.
-
-The complete target remains in [PLAN.md](PLAN.md). GitHub integration, pull requests, and direct remediation are outside version 1.
-
-Detailed framework gaps: [HIPAA_COVERAGE.md](docs/HIPAA_COVERAGE.md). Run `uv run python -m scripts.coverage > docs/HIPAA_COVERAGE.md` after changing handlers.
+[Apache-2.0](LICENSE). Bundled Prowler framework data is also Apache-2.0. See [NOTICE](NOTICE).

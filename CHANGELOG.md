@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 - 2026-12-06
+
+First tagged release.
+
+- Packaged the CLI for `uvx`/`pipx` installation from Git or the release wheel; `remy --version` reads the package version.
+- Added a multi-arch container image (`ghcr.io/jaybrownlee/remy`) with the CLI as its entrypoint, published from version tags.
+- Added a reusable GitHub Action (`uses: jaybrownlee/remy@v1.0.0`) that writes the report and uploads the artifacts, plus CI recipes for other systems.
+- Replaced the development compose file with a self-hosting stack (PostgreSQL, migrations, loopback-only workspace, operator commands).
+- Added a single-tenant AWS Terraform module: private EC2 behind SSM port forwarding, encrypted data volume, daily snapshots.
+- Licensed under Apache-2.0. Reorganized the README around a quickstart and architecture diagram, and moved workspace, CLI, and development details into `docs/`.
+
+### Included from earlier development
 
 - Added first-class, database-free `remy validate` and `remy report` commands for Prowler AWS JSON-OCSF files. Report generation writes self-contained HTML, PDF, JSON, and Terraform ZIP artifacts with format selection, safe overwrite behavior, stable IDs, documented exit codes, and `SOURCE_DATE_EPOCH` reproducibility.
 - Added an escaped standalone HTML report and deterministic PDF/ZIP metadata so identical CLI inputs, organization namespaces, and build timestamps produce byte-identical artifacts.
