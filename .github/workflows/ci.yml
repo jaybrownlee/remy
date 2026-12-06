@@ -45,3 +45,38 @@ jobs:
           terraform_wrapper: false
       - name: Validate Terraform suggestions without AWS credentials
         run: make test-terraform
+
+  action:
+    name: GitHub Action self-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: remy
+        uses: ./
+        with:
+          scan: examples/northstar/scan.json
+          output: northstar-report
+          artifact-name: northstar-report
+          retention-days: "3"
+      - name: Check outputs
+        run: |
+          test "${{ steps.remy.outputs.exit-code }}" = "0"
+          for f in report.html report.pdf report.json terraform.zip; do
+            test -s "${{ steps.remy.outputs.output-dir }}/$f"
+          done
+
+  deploy-terraform:
+    name: Validate AWS deployment module
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.14.0"
+          terraform_wrapper: false
+      - name: Format check
+        run: terraform -chdir=deploy/aws fmt -check -recursive
+      - name: Validate without AWS credentials
+        run: |
+          terraform -chdir=deploy/aws init -backend=false -input=false
+          terraform -chdir=deploy/aws validate

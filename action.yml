@@ -1,0 +1,87 @@
+name: Remy remediation report
+description: Turn Prowler AWS JSON-OCSF findings into HTML, PDF, JSON and Terraform remediation artifacts.
+author: Jay Brownlee
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  scan:
+    description: Path to a Prowler AWS JSON-OCSF file.
+    required: true
+  output:
+    description: Output directory for report artifacts.
+    required: false
+    default: remy-report
+  formats:
+    description: Space-separated artifacts to write (html pdf json terraform), or "all".
+    required: false
+    default: all
+  organization-id:
+    description: Optional UUID namespace for stable item IDs.
+    required: false
+    default: ""
+  fail-on-unsupported:
+    description: Fail the step when findings have no supported guidance (exit code 10).
+    required: false
+    default: "false"
+  upload-artifact:
+    description: Upload the output directory as a workflow artifact.
+    required: false
+    default: "true"
+  artifact-name:
+    description: Name of the uploaded workflow artifact.
+    required: false
+    default: remy-report
+  retention-days:
+    description: Days to keep the uploaded artifact (0 uses the repository default).
+    required: false
+    default: "0"
+
+outputs:
+  output-dir:
+    description: Directory that holds the generated artifacts.
+    value: ${{ steps.report.outputs.output-dir }}
+  exit-code:
+    description: Remy exit code (0 complete, 10 generated with unsupported findings).
+    value: ${{ steps.report.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+      with:
+        version: "0.10.11"
+
+    - id: report
+      shell: bash
+      env:
+        REMY_SCAN: ${{ inputs.scan }}
+        REMY_OUTPUT: ${{ inputs.output }}
+        REMY_FORMATS: ${{ inputs.formats }}
+        REMY_ORG_ID: ${{ inputs.organization-id }}
+        REMY_FAIL_ON_UNSUPPORTED: ${{ inputs.fail-on-unsupported }}
+        REMY_SOURCE: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        args=(report "$REMY_SCAN" --output "$REMY_OUTPUT" --force)
+        for format in $REMY_FORMATS; do args+=(--format "$format"); done
+        if [ -n "$REMY_ORG_ID" ]; then args+=(--organization-id "$REMY_ORG_ID"); fi
+        status=0
+        uv tool run --python 3.12 --from "$REMY_SOURCE" remy "${args[@]}" || status=$?
+        if [ -d "$REMY_OUTPUT" ]; then echo "output-dir=$REMY_OUTPUT" >> "$GITHUB_OUTPUT"; fi
+        echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+        if [ "$status" -eq 10 ]; then
+          echo "::warning::Remy generated the report, but some findings have no supported guidance."
+          if [ "$REMY_FAIL_ON_UNSUPPORTED" = "true" ]; then exit 10; fi
+        elif [ "$status" -ne 0 ]; then
+          exit "$status"
+        fi
+
+    - if: ${{ always() && inputs.upload-artifact == 'true' && steps.report.outputs.output-dir != '' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.report.outputs.output-dir }}
+        retention-days: ${{ inputs.retention-days }}
+        if-no-files-found: error

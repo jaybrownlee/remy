@@ -1,7 +1,10 @@
 import io
 import json
+from importlib.metadata import version
 from pathlib import Path
 from zipfile import ZipFile
+
+import pytest
 
 from remy.cli import EXIT_INPUT, EXIT_OK, EXIT_OUTPUT, EXIT_PARTIAL, main
 
@@ -116,3 +119,10 @@ def test_invalid_reproducible_timestamp_fails_before_writes(tmp_path, capsys, mo
     assert main(["report", str(SAMPLE), "-o", str(output)]) == EXIT_OUTPUT
     assert "SOURCE_DATE_EPOCH" in capsys.readouterr().err
     assert not output.exists()
+
+
+def test_version_reports_installed_package_version(capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--version"])
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out.strip() == f"Remy {version('remy')}"
