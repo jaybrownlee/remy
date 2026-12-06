@@ -8,6 +8,7 @@ from collections import Counter
 from collections.abc import Sequence
 from contextlib import suppress
 from datetime import UTC, datetime
+from importlib import metadata
 from pathlib import Path
 from uuid import UUID, uuid4, uuid5
 
@@ -24,12 +25,19 @@ STANDALONE_ORG_ID = UUID("55d8f6ab-2184-5f00-9f98-67871ca1fd21")
 FORMATS = ("html", "pdf", "json", "terraform")
 
 
+def _version() -> str:
+    try:
+        return metadata.version("remy")
+    except metadata.PackageNotFoundError:
+        return "unknown"
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="remy",
         description="Generate reviewable remediation reports from Prowler AWS JSON-OCSF files.",
     )
-    parser.add_argument("--version", action="version", version="Remy 0.1.0")
+    parser.add_argument("--version", action="version", version=f"Remy {_version()}")
     commands = parser.add_subparsers(dest="command", required=True)
 
     validate = commands.add_parser("validate", help="Validate a scan without writing a report.")

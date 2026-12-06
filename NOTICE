@@ -1,0 +1,11 @@
+Remy
+Copyright 2026 Jay Brownlee
+
+This product includes data from Prowler (https://github.com/prowler-cloud/prowler),
+licensed under the Apache License, Version 2.0:
+
+  - remy/data/hipaa_aws.json (HIPAA framework mapping, Prowler 5.42.0)
+  - remy/data/prowler-aws-example.json (example JSON-OCSF output, Prowler 5.42.0)
+
+See remy/data/README.md for provenance and remy/data/PROWLER-LICENSE for the
+upstream license text.
